@@ -759,8 +759,8 @@ def test_buscar_personas_por_nombre(app, client):
     iniciar_sesion(client, app, email="ana@example.com")
     otra_persona(app, "bea@example.com")
     html = client.get("/mensajes/nuevo?q=An").get_data(as_text=True)
-    assert "msg-row" in html and "mensajes/%d" % id_de(app, "bea@example.com") in html
-    assert "msg-row" not in client.get("/mensajes/nuevo?q=%25").get_data(as_text=True)
+    assert 'class="msg-row"' in html and "mensajes/%d" % id_de(app, "bea@example.com") in html
+    assert 'class="msg-row"' not in client.get("/mensajes/nuevo?q=%25").get_data(as_text=True)
 
 
 def test_persona_inexistente_redirige(app, client):
