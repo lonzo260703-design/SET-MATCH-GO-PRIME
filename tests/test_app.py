@@ -1151,3 +1151,76 @@ def test_buscar_trata_comodines_como_texto_y_exige_dos_letras(app):
     assert "Blazer azul" not in c.get("/buscar?q=%25%25").get_data(as_text=True)
     assert "Blazer azul" not in c.get("/buscar?q=_____").get_data(as_text=True)
     assert c.get("/buscar?q=a").status_code == 200 and c.get("/buscar").status_code == 200
+
+
+# ---------- confirmación de correo opcional ----------
+def test_sin_confirmacion_requerida_la_cuenta_nueva_entra(client, app):
+    app.config["REQUIRE_EMAIL_CONFIRMATION"] = False
+    r = client.post(
+        "/registro",
+        data={"nombre": "Ana", "email": "ana@example.com", "password": "secreta123", "confirmar": "secreta123", "acepto": "1"},
+    )
+    assert r.status_code == 302
+    with app.app_context():
+        assert db.session.scalar(db.select(User).filter_by(email="ana@example.com")).is_confirmed is True
+    assert client.post("/login", data={"email": "ana@example.com", "password": "secreta123"}).status_code == 302
+
+
+def test_sin_confirmacion_requerida_confirma_cuentas_pendientes_al_entrar(client, app):
+    crear_usuario(app, confirmado=False)
+    assert client.post("/login", data={"email": "ana@example.com", "password": "secreta123"}).status_code == 403
+    app.config["REQUIRE_EMAIL_CONFIRMATION"] = False
+    assert client.post("/login", data={"email": "ana@example.com", "password": "secreta123"}).status_code == 302
+    with app.app_context():
+        assert db.session.scalar(db.select(User).filter_by(email="ana@example.com")).is_confirmed is True
+
+
+# ---------- subida masiva de prendas ----------
+def subida_masiva(c, archivos, **extra):
+    datos = {"categoria": "Superior", "estacion": "Verano", "sucursal": "Centro",
+             "nombre": [n for _, n, *_ in archivos], "colores": [""] * len(archivos),
+             "precio": [x[2] if len(x) > 2 else "" for x in archivos], "enlace_compra": [""] * len(archivos),
+             "fotos": [(io.BytesIO(contenido), f"f{i}.png") for i, (contenido, _, *_) in enumerate(archivos)]}
+    datos.update(extra)
+    return c.post("/admin/masivo", data=datos, content_type="multipart/form-data")
+
+
+def test_subida_masiva_solo_admins(app, client):
+    assert client.get("/admin/masivo").status_code in (302, 401)
+    iniciar_sesion(client, app, email="ana@example.com")
+    assert client.get("/admin/masivo").status_code == 404
+    assert subida_masiva(client, [(PNG, "Camisa")]).status_code == 404
+    with app.app_context():
+        assert db.session.scalar(db.select(db.func.count(PrendaCatalogo.id))) == 0
+
+
+def test_subida_masiva_publica_varias_con_datos_compartidos(app):
+    c = admin(app)
+    assert c.get("/admin/masivo").status_code == 200
+    r = subida_masiva(c, [(PNG, "Camisa blanca", "299"), (PNG, "Blusa roja", "350.50"), (PNG, "Top negro")])
+    assert r.status_code == 302
+    with app.app_context():
+        prendas = db.session.scalars(db.select(PrendaCatalogo).order_by(PrendaCatalogo.id)).all()
+        assert [p.nombre for p in prendas] == ["Camisa blanca", "Blusa roja", "Top negro"]
+        assert all(p.categoria == "Superior" and p.estacion == "Verano" and p.sucursal == "Centro" for p in prendas)
+        assert str(prendas[1].precio) == "350.50" and prendas[2].precio is None
+
+
+def test_subida_masiva_omite_y_reporta_errores_sin_perder_las_buenas(app):
+    c = admin(app)
+    r = subida_masiva(c, [(PNG, "Buena"), (b"no soy imagen", "Mala"), (PNG, "Omitida"), (PNG, "Precio malo", "abc")],
+                      omitir=["2"])
+    assert r.status_code == 302 and r.headers["Location"].endswith("/admin/masivo")
+    with app.app_context():
+        assert [p.nombre for p in db.session.scalars(db.select(PrendaCatalogo)).all()] == ["Buena"]
+    html = c.get("/admin/masivo").get_data(as_text=True)
+    assert "no es una imagen válida" in html and "El precio no es válido" in html
+
+
+def test_subida_masiva_exige_fotos_y_limita_la_cantidad(app):
+    c = admin(app)
+    r = c.post("/admin/masivo", data={"categoria": "Superior", "estacion": "Verano"}, content_type="multipart/form-data")
+    assert r.status_code == 302
+    subida_masiva(c, [(PNG, f"P{i}") for i in range(21)])
+    with app.app_context():
+        assert db.session.scalar(db.select(db.func.count(PrendaCatalogo.id))) == 0

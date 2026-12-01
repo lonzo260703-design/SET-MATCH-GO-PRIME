@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Subir varias prendas | SET-MATCH-GO!{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static', filename='css/catalogo.css') }}">
+<style>
+  .mas-tabla { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+  .mas-fila { display: grid; grid-template-columns: 72px 1.4fr 1fr .7fr 1.2fr auto; gap: 10px; align-items: center; padding: 10px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
+  .mas-fila img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; }
+  .mas-fila input[type=text], .mas-fila input[type=url] { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; font-size: 14px; color: #1e293b; background: #fff; min-width: 0; }
+  .mas-fila label.mas-omitir { font-size: 12px; font-weight: 700; color: #64748b; display: flex; gap: 4px; align-items: center; white-space: nowrap; }
+  .mas-fila.omitida { opacity: .45; }
+  .mas-ayuda { font-size: 13px; color: #64748b; margin: 4px 0 0; }
+  @media (max-width: 860px) { .mas-fila { grid-template-columns: 72px 1fr; } .mas-fila .mas-omitir { grid-column: 1 / -1; } }
+</style>{% endblock %}
+
+{% block content %}
+<main class="cat-wrapper">
+  <header class="cat-header">
+    <h1>Subir varias prendas</h1>
+    <p>Elige hasta {{ maximo }} fotos, define los datos compartidos y completa lo de cada prenda. <a href="{{ url_for('admin_panel') }}" style="color:#fff;font-weight:700">Volver al panel</a></p>
+  </header>
+
+  <section class="adm-card">
+    <form action="{{ url_for('admin_subida_masiva') }}" method="POST" enctype="multipart/form-data" id="formMasivo">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="adm-form">
+        <label class="adm-wide">1. Fotos (PNG, JPG o WEBP, máx. 5 MB cada una)
+          <input type="file" name="fotos" id="fotosInput" accept="image/png,image/jpeg,image/webp" multiple required>
+        </label>
+        <label>Categoría (para todas)
+          <select name="categoria" required>
+            {% for c in categorias %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Estación (para todas)
+          <select name="estacion" required>
+            {% for e in estaciones %}<option value="{{ e }}">{{ e }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Sucursal / tienda (para todas)
+          <input type="text" name="sucursal" maxlength="100">
+        </label>
+      </div>
+
+      <h2 style="margin:18px 0 0">2. Completa cada prenda</h2>
+      <p class="mas-ayuda" id="ayudaVacio">Aquí aparecerán tus fotos. El nombre se llena con el del archivo; cámbialo si quieres.</p>
+      <div class="mas-tabla" id="tabla"></div>
+
+      <div style="margin-top:16px"><button type="submit" class="cat-btn" id="btnPublicar">Publicar todas</button></div>
+    </form>
+  </section>
+</main>
+
+<script>
+(function () {
+  var input = document.getElementById('fotosInput');
+  var tabla = document.getElementById('tabla');
+  var ayuda = document.getElementById('ayudaVacio');
+  var MAX = {{ maximo }};
+  var urls = [];
+
+  function limpiarNombre(archivo) {
+    return archivo.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim().slice(0, 100);
+  }
+
+  input.addEventListener('change', function () {
+    urls.forEach(function (u) { URL.revokeObjectURL(u); });
+    urls = [];
+    tabla.innerHTML = '';
+    var archivos = Array.prototype.slice.call(input.files);
+    if (archivos.length > MAX) {
+      alert('Máximo ' + MAX + ' fotos por tanda. Elige menos.');
+      input.value = '';
+      ayuda.style.display = '';
+      return;
+    }
+    ayuda.style.display = archivos.length ? 'none' : '';
+    archivos.forEach(function (f, i) {
+      var url = URL.createObjectURL(f);
+      urls.push(url);
+      var fila = document.createElement('div');
+      fila.className = 'mas-fila';
+      var img = document.createElement('img');
+      img.src = url;
+      img.alt = f.name;
+      fila.appendChild(img);
+      [['nombre', 'text', 'Nombre', limpiarNombre(f.name)], ['colores', 'text', 'Colores', ''],
+       ['precio', 'text', 'Precio', ''], ['enlace_compra', 'url', 'Enlace de compra', '']].forEach(function (c) {
+        var el = document.createElement('input');
+        el.type = c[1]; el.name = c[0]; el.placeholder = c[2]; el.value = c[3];
+        if (c[0] === 'nombre') { el.required = true; el.maxLength = 100; }
+        if (c[0] === 'precio') el.inputMode = 'decimal';
+        fila.appendChild(el);
+      });
+      var lab = document.createElement('label');
+      lab.className = 'mas-omitir';
+      var chk = document.createElement('input');
+      chk.type = 'checkbox'; chk.name = 'omitir'; chk.value = String(i);
+      chk.addEventListener('change', function () {
+        fila.classList.toggle('omitida', chk.checked);
+        fila.querySelector('input[name=nombre]').required = !chk.checked;
+      });
+      lab.appendChild(chk);
+      lab.appendChild(document.createTextNode(' Omitir'));
+      fila.appendChild(lab);
+      tabla.appendChild(fila);
+    });
+  });
+
+  document.getElementById('formMasivo').addEventListener('submit', function () {
+    var b = document.getElementById('btnPublicar');
+    b.textContent = 'Subiendo… no cierres la página';
+    b.style.pointerEvents = 'none';
+  });
+})();
+</script>
+{% endblock %}
