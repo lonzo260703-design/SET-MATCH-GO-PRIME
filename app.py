@@ -81,6 +81,11 @@ def create_app(config_name=None):
                 "REFERENCES publicaciones (id) ON DELETE CASCADE"
             ))
             db.session.commit()
+        if "permite_comentarios" not in columnas:
+            db.session.execute(text(
+                "ALTER TABLE publicaciones ADD COLUMN permite_comentarios BOOLEAN NOT NULL DEFAULT TRUE"
+            ))
+            db.session.commit()
         if "origen" not in {c["name"] for c in inspector.get_columns("guardarropa")}:
             db.session.execute(text("ALTER TABLE guardarropa ADD COLUMN origen VARCHAR(12) NOT NULL DEFAULT 'propia'"))
             # Las prendas cuya foto coincide con una de Colecciones son copias de la tienda
