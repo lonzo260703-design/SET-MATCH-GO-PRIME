@@ -29,6 +29,9 @@ class BaseConfig:
     # En producción con varios workers usa Redis: LIMITER_STORAGE_URI=redis://...
     RATELIMIT_STORAGE_URI = os.getenv("LIMITER_STORAGE_URI", "memory://")
 
+    # False = las cuentas nuevas quedan confirmadas sin correo (útil si el hosting bloquea SMTP, como Render gratis)
+    REQUIRE_EMAIL_CONFIRMATION = os.getenv("REQUIRE_EMAIL_CONFIRMATION", "true").lower() != "false"
+
     # Correos con acceso al panel de administración (separados por coma)
     ADMIN_EMAILS = {e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()}
 

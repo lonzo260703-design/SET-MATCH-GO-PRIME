@@ -177,7 +177,11 @@ def register_routes(app):
                     db.session.rollback()
                     errores.append("Ya existe una cuenta con ese correo.")
                 else:
-                    if current_app.debug and not current_app.config.get("MAIL_USERNAME"):
+                    if not current_app.config.get("REQUIRE_EMAIL_CONFIRMATION", True):
+                        usuario.is_confirmed = True
+                        db.session.commit()
+                        flash(f"¡Cuenta creada, {usuario.nombre}! Ya puedes iniciar sesión.", "info")
+                    elif current_app.debug and not current_app.config.get("MAIL_USERNAME"):
                         # Desarrollo sin SMTP configurado: se confirma la cuenta para poder probar
                         usuario.is_confirmed = True
                         db.session.commit()
@@ -241,6 +245,9 @@ def register_routes(app):
                 flash("Correo o contraseña incorrectos.", "error")
                 return render_template("auth.html", modo="login", email=email, next_url=next_url), 401
 
+            if not usuario.is_confirmed and not current_app.config.get("REQUIRE_EMAIL_CONFIRMATION", True):
+                usuario.is_confirmed = True  # cuentas creadas antes de desactivar la confirmación
+                db.session.commit()
             if not usuario.is_confirmed:
                 flash("Por favor, confirma tu correo electrónico antes de iniciar sesión.", "warning")
                 return render_template("auth.html", modo="login", email=email, next_url=next_url, sin_confirmar=True), 403
@@ -820,6 +827,77 @@ def register_routes(app):
             eliminar_imagen(imagen_id)
             flash("No pudimos guardar la prenda.", "error")
         return redirect(url_for("admin_panel"))
+
+    MAX_FOTOS_MASIVO = 20
+    MAX_BYTES_FOTO = 5 * 1024 * 1024
+
+    @app.route("/admin/masivo", methods=["GET", "POST"])
+    @admin_required
+    @limiter.limit("10 per hour", methods=["POST"])
+    def admin_subida_masiva():
+        """Sube varias prendas de una vez: datos compartidos + nombre, colores, precio y enlace por foto."""
+        if request.method == "GET":
+            return render_template(
+                "admin_masivo.html", estaciones=ESTACIONES_CATALOGO, categorias=sorted(CATEGORIAS), maximo=MAX_FOTOS_MASIVO,
+            )
+        archivos = [f for f in request.files.getlist("fotos") if f and f.filename]
+        if not archivos:
+            flash("Selecciona al menos una foto.", "error")
+            return redirect(url_for("admin_subida_masiva"))
+        if len(archivos) > MAX_FOTOS_MASIVO:
+            flash(f"Máximo {MAX_FOTOS_MASIVO} fotos por tanda.", "error")
+            return redirect(url_for("admin_subida_masiva"))
+
+        def campo(nombre, i):
+            valores = request.form.getlist(nombre)
+            return valores[i] if i < len(valores) else ""
+
+        omitidas = set(request.form.getlist("omitir"))
+        publicadas, errores = 0, []
+        for i, archivo in enumerate(archivos):
+            if str(i) in omitidas:
+                continue
+            etiqueta = f"Foto {i + 1} ({archivo.filename[:40]})"
+            datos, error = _leer_datos_prenda({
+                "nombre": campo("nombre", i), "colores": campo("colores", i), "precio": campo("precio", i),
+                "enlace_compra": campo("enlace_compra", i),
+                "categoria": request.form.get("categoria", ""), "estacion": request.form.get("estacion", ""),
+                "sucursal": request.form.get("sucursal", ""),
+            })
+            if error:
+                errores.append(f"{etiqueta}: {error}")
+                continue
+            archivo.stream.seek(0, 2)
+            tamano = archivo.stream.tell()
+            archivo.stream.seek(0)
+            if tamano > MAX_BYTES_FOTO:
+                errores.append(f"{etiqueta}: pesa más de 5 MB.")
+                continue
+            ext = tipo_imagen(archivo.stream)
+            if not ext:
+                errores.append(f"{etiqueta}: no es una imagen válida (PNG, JPG o WEBP).")
+                continue
+            try:
+                url, imagen_id = subir_imagen(archivo.stream, ext, "catalogo")
+            except Exception as e:
+                current_app.logger.error(f"Error al subir imagen masiva: {e}")
+                errores.append(f"{etiqueta}: no se pudo subir la foto.")
+                continue
+            try:
+                db.session.add(PrendaCatalogo(imagen_url=url, imagen_id=imagen_id, creado_por=current_user.id, **datos))
+                db.session.commit()
+                publicadas += 1
+            except Exception:
+                db.session.rollback()
+                eliminar_imagen(imagen_id)
+                errores.append(f"{etiqueta}: no se pudo guardar.")
+        if publicadas:
+            flash(f"{publicadas} prenda{'s' if publicadas != 1 else ''} publicada{'s' if publicadas != 1 else ''} en colecciones.", "success")
+        for e in errores[:6]:
+            flash(e, "error")
+        if len(errores) > 6:
+            flash(f"Y {len(errores) - 6} errores más.", "error")
+        return redirect(url_for("admin_panel") if not errores else url_for("admin_subida_masiva"))
 
     @app.route("/admin/prenda/<int:id>/editar", methods=["GET", "POST"])
     @admin_required
