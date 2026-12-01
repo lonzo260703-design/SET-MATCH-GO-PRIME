@@ -83,7 +83,7 @@ def create_app(config_name=None):
             db.session.commit()
         if "permite_comentarios" not in columnas:
             db.session.execute(text(
-                "ALTER TABLE publicaciones ADD COLUMN permite_comentarios BOOLEAN NOT NULL DEFAULT 1"
+                "ALTER TABLE publicaciones ADD COLUMN permite_comentarios BOOLEAN NOT NULL DEFAULT TRUE"
             ))
             db.session.commit()
         if "origen" not in {c["name"] for c in inspector.get_columns("guardarropa")}:
@@ -113,4 +113,4 @@ def create_app(config_name=None):
 
 if __name__ == "__main__":
     app = create_app()
-    app.run(host="0.0.0.0", port=5000, debug=os.getenv("FLASK_DEBUG", "1") == "1")
+    app.run(debug=os.getenv("FLASK_DEBUG", "1") == "1")
